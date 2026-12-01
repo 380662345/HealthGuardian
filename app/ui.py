@@ -6,6 +6,7 @@ import statistics
 import time
 
 import cv2
+import numpy as np
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
@@ -195,21 +196,40 @@ class SettingsDialog(QDialog):
 
 
 class CalibrationDialog(QDialog):
-    """校准向导：采 20 帧轮廓占比取中位数，支持提前完成与页内重试。"""
+    """校准向导：采轮廓占比取最大值，支持提前完成与页内重试。
 
-    TOTAL_FRAMES = 20
-    EARLY_FRAMES = 10
+    v1.3.2 重写算法（连续两次 MOG2 / 静态背景 对静坐用户失效后确认）：
+      - 完全静坐时任何"背景建模 + absdiff"都检测不到前景（画面没变化）
+      - 改用「帧间 absdiff + 取最大值」：
+          用户轻微晃一下头就能让前景比飙到真实轮廓值，取 max 规避噪声
+      - 提示文案引导用户"可以轻微晃动头部"
+      - 采样间隔 300ms，总 15 帧 / 5 帧可提前完成
+    """
+
+    # 总帧数 / 提前完成门槛
+    TOTAL_FRAMES = 15
+    EARLY_FRAMES = 5
+    SAMPLE_INTERVAL_MS = 300
+
+    # absdiff 前景最小阈值（调到 12 更敏感，过滤相机噪声同时保留轻微运动）
+    DIFF_MIN = 12
+    # 过亮的前景占比视为异常（背景漂移 / 曝光骤变），丢弃
+    VALID_RATIO_MAX = 0.92
+
+    # 超时
+    NO_PERSON_TIMEOUT = 10.0     # 10s 采不到 EARLY 帧 → 判无人/过暗
+    AUTO_FINISH_TIMEOUT = 18.0  # 18s 自动收尾
 
     def __init__(self, cfg: dict, lang: str, parent=None) -> None:
         super().__init__(parent)
         self.cfg = cfg
         self.lang = lang
         self.cap = None
-        self.mog = None
         self.ratios: list[float] = []
         self.dark_frames = 0
         self.frame_count = 0
         self.start_time = 0.0
+        self.prev_gray: np.ndarray | None = None  # 帧间 absdiff 上一帧灰度
 
         self.setWindowTitle(self.tr_("cal_title"))
         self.setWindowIcon(icons.skin_icon(cfg.get("skin") or None))
@@ -249,7 +269,7 @@ class CalibrationDialog(QDialog):
         layout.addLayout(row)
 
         self.timer = QTimer(self)
-        self.timer.setInterval(500)
+        self.timer.setInterval(self.SAMPLE_INTERVAL_MS)
         self.timer.timeout.connect(self._grab)
         QTimer.singleShot(60, self._start)
 
@@ -262,9 +282,10 @@ class CalibrationDialog(QDialog):
         self.ratios.clear()
         self.dark_frames = 0
         self.frame_count = 0
+        self.prev_gray = None
         self.start_time = time.monotonic()
         self.progress.setValue(0)
-        self.status.setText(self.tr_("cal_progress", n=0))
+        self.status.setText(self.tr_("cal_progress", n=0, total=self.TOTAL_FRAMES))
         self.btn_finish.setEnabled(False)
         self.btn_finish.setVisible(True)
         self.btn_retry.hide()
@@ -278,11 +299,7 @@ class CalibrationDialog(QDialog):
         if not self.cap.isOpened():
             self._fail("cal_fail_open")
             return
-        self.mog = cv2.createBackgroundSubtractorMOG2(
-            history=500, varThreshold=25, detectShadows=False
-        )
-        for _ in range(5):
-            self.cap.read()
+        # 帧间 absdiff + 取最大值，依赖用户轻微晃动产生前景
         self.timer.start()
 
     def _grab(self) -> None:
@@ -294,22 +311,37 @@ class CalibrationDialog(QDialog):
             return
         small = cv2.resize(frame, (320, 240), interpolation=cv2.INTER_AREA)
         gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
-        mask = self.mog.apply(gray)
+        self.frame_count += 1
+
+        # ---- 第一帧只初始化 prev，不做 absdiff ------------------------
+        if self.prev_gray is None:
+            self.prev_gray = gray.copy()
+            return
+
+        # ---- 帧间 absdiff 前景检测 ------------------------------------
+        diff = cv2.absdiff(gray, self.prev_gray)
+        self.prev_gray = gray.copy()
+        _, mask = cv2.threshold(diff, self.DIFF_MIN, 255, cv2.THRESH_BINARY)
+        # 形态学清理：去噪 + 合并小区域
         kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
         mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, kernel)
         mask = cv2.dilate(mask, kernel, iterations=2)
         ratio = cv2.countNonZero(mask) / float(320 * 240)
 
+        # ---- 暗场检测 ---------------------------------------------------
         lap = cv2.Laplacian(gray, cv2.CV_64F).var()
         if (gray.mean() < 15 and gray.std() < 8) or lap < 1.2:
             self.dark_frames += 1
 
-        self.frame_count += 1
-        if ratio > 0.005:
+        # ---- 有效帧：过亮 / 过暗 / 过噪 的丢弃 --------------------------
+        if ratio < 0.01 or ratio > self.VALID_RATIO_MAX:
+            # 完全没变化或变化过度，跳过
+            pass
+        else:
             self.ratios.append(ratio)
         count = len(self.ratios)
         self.progress.setValue(min(count, self.TOTAL_FRAMES))
-        self.status.setText(self.tr_("cal_progress", n=count))
+        self.status.setText(self.tr_("cal_progress", n=count, total=self.TOTAL_FRAMES))
         self.btn_finish.setEnabled(count >= self.EARLY_FRAMES)
 
         if count >= self.TOTAL_FRAMES:
@@ -317,12 +349,12 @@ class CalibrationDialog(QDialog):
             return
 
         elapsed = time.monotonic() - self.start_time
-        if elapsed >= 16.0 and count < self.EARLY_FRAMES:
+        if elapsed >= self.NO_PERSON_TIMEOUT and count < self.EARLY_FRAMES:
             if self.dark_frames > self.frame_count * 0.6:
                 self._fail("cal_fail_dark")
             else:
                 self._fail("cal_fail_no_person")
-        elif elapsed >= 20.0 and count < self.TOTAL_FRAMES:
+        elif elapsed >= self.AUTO_FINISH_TIMEOUT and count < self.TOTAL_FRAMES:
             self._finish()
 
     # ---- 收尾 -------------------------------------------------------
@@ -332,13 +364,16 @@ class CalibrationDialog(QDialog):
             return
         self.timer.stop()
         self._release()
-        median = statistics.median(self.ratios)
-        self.cfg["calibration"]["baseline_ratio"] = round(median, 4)
+        # 取最大值而非中位数：用户轻微晃动头部时，absdiff 覆盖范围最大，
+        # 此时的前景比最接近真实轮廓占比；中位值容易被无变化的帧稀释
+        baseline = max(self.ratios)
+        self.cfg["calibration"]["baseline_ratio"] = round(baseline, 4)
         self.cfg["calibration"]["calibrated_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
         config.save(self.cfg)
-        logging.info("校准完成，基线 %.3f（%d 帧）", median, len(self.ratios))
+        logging.info("校准完成，基线 %.3f（%d 帧，采到 %d 次运动）",
+                     baseline, self.frame_count, len(self.ratios))
         self.progress.setValue(self.TOTAL_FRAMES)
-        self.status.setText(self.tr_("cal_success", pct="%.0f" % (median * 100)))
+        self.status.setText(self.tr_("cal_success", pct="%.0f" % (baseline * 100)))
         self.btn_finish.setText(self.tr_("btn_save"))
         self.btn_finish.setVisible(True)
         self.btn_finish.setEnabled(True)
