@@ -268,6 +268,7 @@ class CalibrationDialog(QDialog):
         self.btn_finish.setEnabled(False)
         self.btn_finish.setVisible(True)
         self.btn_retry.hide()
+        self.btn_cancel.show()
 
         index = int(self.cfg["distance"].get("camera_index", 0))
         self.cap = cv2.VideoCapture(index, cv2.CAP_DSHOW)
@@ -338,9 +339,10 @@ class CalibrationDialog(QDialog):
         logging.info("校准完成，基线 %.3f（%d 帧）", median, len(self.ratios))
         self.progress.setValue(self.TOTAL_FRAMES)
         self.status.setText(self.tr_("cal_success", pct="%.0f" % (median * 100)))
-        self.btn_finish.setText(self.tr_("btn_cancel"))
+        self.btn_finish.setText(self.tr_("btn_save"))
         self.btn_finish.setVisible(True)
         self.btn_finish.setEnabled(True)
+        self.btn_cancel.hide()
         try:
             self.btn_finish.clicked.disconnect()
         except (RuntimeError, TypeError):
