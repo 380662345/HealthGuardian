@@ -1,127 +1,69 @@
 # HealthGuardian
 
-一款运行在 Windows 系统托盘里的健康提醒工具。它在你长时间连续使用电脑时提醒你起身休息、调整坐姿、按时喝水，并在你离屏幕太近时给出提示。
-
-程序完全在本地运行，不采集、不上传任何数据，也不做人脸识别。
+一款运行在 Windows 系统托盘里的健康提醒工具。休息、喝水、久坐、离屏幕太近时提醒你。全程本地运行，不联网，不做人脸识别。
 
 当前版本：**v1.3.2**
 
 ---
 
-## 功能
+## 文档导航
 
-| 功能 | 说明 | 默认间隔 |
-|------|------|----------|
-| 休息提醒 | 连续使用满设定时长后提醒起身活动 | 45 分钟 |
-| 坐姿提醒 | 提醒调整坐姿、避免久坐 | 45 分钟 |
-| 喝水提醒 | 到点提醒喝水，并弹窗验证是否真的喝了 | 30 分钟 |
-| 距离提醒 | 摄像头检测你离屏幕是否过近，持续过近才提醒 | 每 60 秒最多一次 |
+所有细节请看 [使用说明.md](使用说明.md)，涵盖：
 
-- **空闲自动重置**：键鼠空闲超过设定时间（默认 3 分钟）即视为休息，重新计时。
-- **多条合并**：同一时刻触发的多个提醒会合并成一个弹窗，避免打扰。
-- **暂定提醒**：可从托盘菜单暂停提醒一段时间。
-- **多语言**：简体中文 / English / Français。
-- **自定义图标**：可以换成自己的托盘图标。
-- **单实例运行**：重复启动会直接退出，不会出现多个托盘图标。
+- [快速开始：启动、托盘图标、退出](使用说明.md#1-快速开始)
+- [托盘菜单每个按钮的作用](使用说明.md#2-托盘菜单)
+- [四种提醒的触发规则、合并与冷却](使用说明.md#3-四种提醒的工作规则)
+- [校准对话框怎么用、失败怎么处理](使用说明.md#4-校准)
+- [设置窗口全部字段与取值范围](使用说明.md#5-设置窗口)
+- [自定义托盘图标](使用说明.md#6-皮肤自定义托盘图标)
+- [数据目录、config.json 常用键、恢复默认](使用说明.md#7-数据与配置)
+- [隐私与安全承诺](使用说明.md#8-隐私与安全使用者视角)
+- [常见问题排查表](使用说明.md#9-常见问题)
 
-## 环境要求
+隐私与安全的技术原理见 README 底部「隐私与安全」一节，或直接看源码：[camera.py](app/camera.py)、[netaudit.py](app/netaudit.py)、[config.py](app/config.py)。
 
-- Windows 10 / 11
-- Python 3.10 及以上（构建打包时使用 3.13）
-- 距离提醒需要摄像头；没有摄像头时其余功能不受影响
-
-依赖见 [requirements.txt](requirements.txt)：
-
-```
-PySide6>=6.8
-opencv-python>=4.10
-pynput>=1.7
-pyinstaller>=6.6
-```
-
-## 运行
+## 快速构建
 
 ```powershell
 pip install -r requirements.txt
-python HealthGuardian.py
+python HealthGuardian.py                     # 直接运行
+python -m PyInstaller --clean --noconfirm HealthGuardian.spec   # 打包 EXE
 ```
 
-启动后不会出现主窗口，请查看**系统托盘**（右下角，可能需要在「显示隐藏的图标」里找到它）。右键托盘图标可以打开菜单。
+| 项 | 值 |
+|----|----|
+| 环境 | Windows 10 / 11；Python 3.10+（构建时用 3.13） |
+| 依赖 | PySide6 ≥ 6.8、opencv-python ≥ 4.10、pynput ≥ 1.7、pyinstaller ≥ 6.6 |
+| 产物 | `dist\HealthGuardian.exe`（单文件，无需 Python 环境） |
+| 数据目录 | `%USERPROFILE%\.health_guardian\` |
+| 隐私 | 不联网、摄像头不落盘、不做人脸识别、键鼠仅看「有无操作」 |
 
-## 打包
-
-```powershell
-python -m PyInstaller --clean --noconfirm HealthGuardian.spec
-```
-
-产物：`dist\HealthGuardian.exe`（单文件，无需安装 Python 环境）。
-
-> `HealthGuardian.spec` 中刻意关闭了 UPX（`upx=False`）。在 Python 3.13 + PyInstaller 6.22 组合下，UPX 压缩会导致打包后的 EXE 启动数秒即退出且不留崩溃日志，请勿改回 `True`。
-
-## 数据目录
-
-所有配置、日志、崩溃记录都在：
-
-```
-%USERPROFILE%\.health_guardian\
-```
-
-| 文件 | 含义 |
-|------|------|
-| `config.json` | 全部设置项，可直接编辑，程序启动时读取 |
-| `health_guardian.log` | 运行日志，超过 5MB 自动轮转，保留 1 份 |
-| `custom_icon.png` | 自定义托盘图标（仅在你设置后存在） |
-| `crash_*.log` | 未捕获异常的完整堆栈，仅在崩溃时生成 |
-
-配置文件采用「写临时文件 + 原子替换」的方式保存，断电或强制结束进程不会产生损坏的半截文件。
-
-### 常用配置项
-
-| 键 | 含义 | 取值范围 |
-|----|------|----------|
-| `lang` | 界面语言 | `zh` / `en` / `fr` |
-| `rest.interval_min` | 休息提醒间隔（分钟） | 1 – 180 |
-| `rest.enabled` | 是否启用休息提醒 | `true` / `false` |
-| `sit.interval_min` | 坐姿提醒间隔（分钟） | 1 – 180 |
-| `water.interval_min` | 喝水提醒间隔（分钟） | 5 – 180 |
-| `water.verify_seconds` | 喝水验证窗口时长（秒） | 15 – 30 |
-| `distance.ratio_threshold` | 判定「过近」的轮廓占比阈值 | 0.10 – 0.95 |
-| `distance.hold_seconds` | 需持续过近多久才提醒（秒） | 0.5 – 10.0 |
-| `distance.fps` | 摄像头采样帧率 | 0.5 – 5.0 |
-| `distance.camera_index` | 摄像头序号 | 0 – 32 |
-
-超出范围的值会被自动钳制到边界，非法值回退默认，不会导致程序崩溃。
-
-## 隐私与安全
-
-- **零网络请求**：程序不主动连接任何服务器。内置的网络自审计会定期用 `netstat` 检查**本进程自身**的连接数并在日志中记录，用于证明没有外连。
-- **摄像头画面不落盘**：只在内存中抓取低分辨率帧做背景差分，算出一个「人像占画面比例」的标量后立即丢弃，不保存图像、不录制视频。
-- **不做人脸识别**：仅使用 OpenCV 的 MOG2 背景减除统计前景比例，不加载任何人脸模型，无法识别是谁。
-- **键盘鼠标监听最小化**：只监听「有没有操作」这一事件，用于判断是否空闲，不记录按键内容、鼠标位置或输入文本。
-- **弹窗内容做 HTML 转义**：提醒文案可自定义，进入弹窗 HTML 前统一转义，避免注入。
+> `HealthGuardian.spec` 中 `upx=False` 是**有意关闭**。Python 3.13 + PyInstaller 6.22 下开 UPX 会导致 EXE 启动数秒即退出且无崩溃日志。
 
 ## 项目结构
 
 ```
 HealthGuardian/
-├── HealthGuardian.py            # 启动入口
-├── HealthGuardian.spec          # PyInstaller 打包配置
+├── HealthGuardian.py      # 启动入口
+├── HealthGuardian.spec    # PyInstaller 打包配置
 ├── requirements.txt
+├── README.md              # 你正在看的目录页
+├── 使用说明.md            # 完整使用与配置文档
 ├── app/
-│   ├── main.py                  # 托盘、菜单、子系统装配、单实例
-│   ├── ui.py                    # 设置窗口与校准对话框
-│   ├── reminders.py             # 提醒状态机（计时、冷却、合并、喝水验证）
-│   ├── activity.py              # 键鼠空闲检测
-│   ├── camera.py                # 摄像头采集与轮廓占比计算
-│   ├── netaudit.py              # 本进程网络端点自审计
-│   ├── config.py                # 配置加载、边界校验、原子写
-│   ├── icons.py                 # 托盘图标与自定义皮肤
-│   ├── i18n.py                  # 中 / 英 / 法 文案
-│   └── paths.py                 # 常量、数据目录、日志与崩溃处理
+│   ├── main.py            # 托盘、菜单、单实例、子系统装配
+│   ├── ui.py              # 设置窗口 + 校准对话框
+│   ├── reminders.py       # 提醒状态机：计时、冷却、合并、喝水验证
+│   ├── activity.py        # 键鼠空闲检测
+│   ├── camera.py          # 摄像头取帧 + 前景占比计算（MOG2）
+│   ├── netaudit.py        # 本进程网络端点自审计（netstat）
+│   ├── config.py          # 配置加载、范围校验、原子写
+│   ├── icons.py           # 托盘图标 + 自定义皮肤
+│   ├── i18n.py            # 中 / 英 / 法 文案
+│   └── paths.py           # 数据目录、日志轮转、崩溃处理
 ├── assets/
 │   └── HealthGuardian.ico
 └── tools/
-    └── make_icon.py             # 图标生成脚本
+    └── make_icon.py
 ```
 
 ## 更新记录
@@ -133,6 +75,15 @@ HealthGuardian/
 - 配置加载增加类型与范围校验，非法值自动回退默认值。
 - 提醒弹窗中的自定义文案统一做 HTML 转义。
 - 日志不再记录完整文件路径，仅记录文件名。
+
+## 隐私与安全（技术视角）
+
+- **零网络请求**：程序不主动连接任何服务器。内置的 `netaudit.py` 每 30 秒用 `netstat` 检查**本进程自身**的连接数，正常恒为 0；发现异常会弹通知提醒你校验程序完整性。
+- **摄像头画面不落盘**：[camera.py](app/camera.py) 只在内存中抓低分辨率帧，经过 MOG2 背景减除后算出一个「前景占比」标量，随即丢弃。不截图、不录像、不写磁盘。
+- **不做人脸识别**：只用 OpenCV 内置的 MOG2 背景减除统计前景像素占比，**不加载任何人脸模型**，无法识别画面里是谁。
+- **键鼠监听最小化**：[activity.py](app/activity.py) 通过 pynput 监听全局鼠标/键盘事件，仅用于判断「最后一次操作的时间戳」，**不记录按键内容、鼠标坐标或输入文本**。
+- **配置原子写**：[config.py](app/config.py) 保存时先写临时文件再 `os.replace` 原子替换 + `os.fsync`，断电或强制结束不会产生损坏的半截文件。
+- **弹窗 HTML 转义**：提醒文案允许用户在设置里自定义，[main.py](app/main.py) 进入 QMessageBox 的 HTML 片段前统一 `html.escape`，避免脚本注入。
 
 ## 许可
 
